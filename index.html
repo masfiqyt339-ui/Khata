@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>মুখে বলা বাকির খাতা</title>
+<style>
+:root{--bg:#f6f4fb;--card:#fff;--ink:#1f1a35;--main:#4b3aa8;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#14111f;--card:#211c33;--ink:#ece8fa;--main:#7462d6;color-scheme:dark}}
+body{margin:0 auto;max-width:520px;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.6 "Noto Sans Bengali",sans-serif}
+button,input,select{font:inherit;border-radius:10px;border:1px solid var(--main);padding:10px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}
+.big{width:100%;background:var(--main);color:#fff;font-size:1.3rem;padding:18px}
+form{display:grid;gap:8px;margin:14px 0}
+.row{background:var(--card);border-radius:10px;padding:10px 14px;margin:8px 0}
+.row button{margin:4px 6px 0 0;font-size:.85rem;padding:4px 10px}
+</style>
+</head>
+<body>
+<h1>বাকির খাতা</h1>
+<h2 id="total"></h2>
+<button class="big" id="mic">🎤 বলুন</button>
+<p id="msg" aria-live="polite">যেমন বলুন: “রহিম ২০০ টাকা বাকি” অথবা “রহিম ১০০ টাকা জমা”</p>
+<form id="form">
+  <input id="name" placeholder="কাস্টমারের নাম" required>
+  <input id="amount" inputmode="numeric" placeholder="টাকা" required>
+  <select id="type"><option value="1">বাকি</option><option value="-1">জমা</option></select>
+  <button>ঠিক আছে, জমা করুন</button>
+</form>
+<input id="q" type="search" placeholder="নাম খুঁজুন" style="width:100%;box-sizing:border-box">
+<div id="list"></div>
+<p><button id="backup">ব্যাকআপ নামান</button></p>
+<label>ব্যাকআপ ফেরত আনুন <input type="file" id="restore" accept=".json"></label>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = "khata-v1";
+let data = [];
+try { data = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+
+const en = s => s.replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d));
+const bn = n => n.toLocaleString("bn-BD");
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch (e) { $("msg").textContent = "সেভ হয়নি! ফোনের জায়গা বা ব্রাউজার সেটিং দেখুন।"; }
+  render();
+}
+
+function render(){
+  const people = {};
+  data.forEach(t => (people[t.name] = people[t.name] || []).push(t));
+  $("total").textContent = "মোট পাওনা: ৳" + bn(data.reduce((s,t) => s + t.amount * t.type, 0));
+  $("list").innerHTML = Object.keys(people).filter(n => n.includes($("q").value.trim())).map(n => {
+    const due = people[n].reduce((s,t) => s + t.amount * t.type, 0);
+    const history = people[n].slice().reverse().map(t =>
+      `<div>${new Date(t.id).toLocaleDateString("bn-BD")} — ${t.type > 0 ? "বাকি" : "জমা"} ৳${bn(t.amount)} <button data-del="${t.id}">মুছুন</button></div>`).join("");
+    const text = encodeURIComponent(`${n}, আপনার বাকি ৳${bn(due)}। সময়মতো পরিশোধ করলে উপকৃত হব।`);
+    return `<div class="row"><details><summary><b>${esc(n)}</b>: ৳${bn(due)}</summary>${history}
+      ${due > 0 ? `<a href="sms:?body=${text}">SMS তাগাদা</a> | <a href="https://wa.me/?text=${text}" target="_blank">WhatsApp</a>` : ""}</details></div>`;
+  }).join("") || "<p>এখনো কোনো হিসাব নেই।</p>";
+}
+
+// বলা কথা থেকে নাম, টাকা ও ধরন বের করা
+function parse(said){
+  const words = said.replace(/[।,]/g, "").split(/\s+/);
+  const i = words.findIndex(w => /\d/.test(en(w)));
+  const paid = words.some(w => ["জমা","দিল","দিলো","দিয়েছে","পরিশোধ","শোধ"].includes(w));
+  $("name").value = (i > 0 ? words.slice(0, i) : words.slice(0, 1)).join(" ");
+  $("amount").value = i >= 0 ? en(words[i]).replace(/\D/g, "") : "";
+  $("type").value = paid ? "-1" : "1";
+  $("msg").textContent = `শুনলাম: “${said}”। নিচে মিলিয়ে দেখে “ঠিক আছে” চাপুন।`;
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$("mic").onclick = () => {
+  if (!SR) { $("msg").textContent = "এই ব্রাউজারে ভয়েস চলে না। Chrome ব্যবহার করুন।"; return; }
+  const r = new SR();
+  r.lang = "bn-BD";
+  r.onresult = e => parse(e.results[0][0].transcript);
+  r.onerror = () => $("msg").textContent = "শুনতে পাইনি। মাইক্রোফোন অনুমতি ও ইন্টারনেট দেখুন।";
+  $("msg").textContent = "শুনছি…";
+  r.start();
+};
+
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const amount = Number(en($("amount").value));
+  const name = $("name").value.trim();
+  if (!name || !(amount > 0)) { $("msg").textContent = "নাম ও সঠিক টাকার অঙ্ক দিন।"; return; }
+  data.push({id: Date.now(), name, amount, type: Number($("type").value)});
+  e.target.reset();
+  $("msg").textContent = "জমা হয়েছে ✓";
+  save();
+};
+
+$("list").onclick = e => {
+  const id = e.target.dataset.del;
+  if (!id) return;
+  if (e.target.textContent !== "নিশ্চিত?") { e.target.textContent = "নিশ্চিত?"; return; }
+  data = data.filter(t => t.id != id);
+  save();
+};
+$("q").oninput = render;
+
+$("backup").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"}));
+  a.download = "khata-backup.json";
+  a.click();
+};
+$("restore").onchange = async e => {
+  try {
+    const list = JSON.parse(await e.target.files[0].text());
+    if (!list.every(t => typeof t.name === "string" && t.amount > 0 && Math.abs(t.type) === 1 && Number.isInteger(t.id))) throw 0;
+    data = list;
+    save();
+    $("msg").textContent = "ব্যাকআপ ফিরে এসেছে ✓";
+  } catch (err) { $("msg").textContent = "ফাইলটি সঠিক ব্যাকআপ নয়।"; }
+};
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+render();
+</script>
+</body>
+</html>
